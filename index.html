@@ -863,22 +863,38 @@ const planilha={async callTool(_,tool,a){
   if(tool==='get_spreadsheet'){const q=new URLSearchParams({fields:a.fields.join(',')});a.ranges.forEach(x=>q.append('ranges',x));return{payload:await g(base+'?'+q)}}
   const valores=tool==='update_formulas'?a.formulas:a.values,modo=tool==='update_formulas'?'USER_ENTERED':'RAW';
   return{payload:await g(`${base}/values/${encodeURIComponent(a.range)}?valueInputOption=${modo}`,'PUT',{values:valores})}}};
+/* planilha nova nasce com as abas, o formato e as fórmulas do modelo.json (sem dados) */
+function pedidosModelo(m){
+  const req=[],val=v=>({userEnteredValue:v});
+  for(const a of m.abas){const id=a.id,nc=a.faixas[0][2].length,area=(r0,r1,c0,c1)=>({sheetId:id,startRowIndex:r0,endRowIndex:r1,startColumnIndex:c0,endColumnIndex:c1});
+    for(const [r0,r1,cols] of a.faixas)for(let c=0,d;c<nc;c=d){d=c+1;while(d<nc&&cols[d]===cols[c])d++;
+      const e=m.estilos[cols[c]];if(Object.keys(e).length)req.push({repeatCell:{range:area(r0,r1,c,d),cell:e,fields:Object.keys(e).join(',')}})}
+    const dim=(dimension,i,px)=>req.push({updateDimensionProperties:{range:{sheetId:id,dimension,startIndex:i,endIndex:i+1},properties:{pixelSize:px},fields:'pixelSize'}});
+    a.cols.forEach((px,i)=>px&&dim('COLUMNS',i,px));Object.entries(a.alturas).forEach(([i,px])=>dim('ROWS',+i,px));
+    a.merges.forEach(x=>req.push({mergeCells:{range:{sheetId:id,...x},mergeType:'MERGE_ALL'}}));
+    const poe=(r,c,v)=>req.push({updateCells:{start:{sheetId:id,rowIndex:r,columnIndex:c},rows:[{values:[val(v)]}],fields:'userEnteredValue'}});
+    a.textos.forEach(([r,c,v])=>poe(r,c,v));a.formulas.forEach(([r,c,f])=>poe(r,c,{formulaValue:f}));
+    /* fórmula escrita para a linha 5; o Sheets ajusta as referências nas demais */
+    (a.colunas||[]).forEach(([c,f])=>req.push({repeatCell:{range:area(4,a.linhas,c,c+1),cell:val({formulaValue:f}),fields:'userEnteredValue'}}));
+    a.cf.forEach((rule,i)=>req.push({addConditionalFormatRule:{index:i,rule:{...rule,ranges:rule.ranges.map(x=>({...x,sheetId:id}))}}}))}
+  /* o nome definitivo vai no mesmo pacote: se algo falhar, a planilha incompleta não é reaproveitada */
+  req.push({updateSpreadsheetProperties:{properties:{title:NOME},fields:'title'}});
+  return req}
 async function acharOuCriar(){
   const q=new URLSearchParams({q:`name='${NOME}' and mimeType='application/vnd.google-apps.spreadsheet' and trashed=false`,fields:'files(id)',orderBy:'createdTime'});
   const achou=(await g('https://www.googleapis.com/drive/v3/files?'+q)).files;
   if(achou&&achou.length)return achou[0].id;
-  const nova=await g(API,'POST',{properties:{title:NOME,locale:'pt_BR'},sheets:['PLANEJAMENTO','LOCALIDADES','PARAMETROS','DESEMPENHO'].map(t=>({properties:{title:t}}))});
-  await g(`${API}/${nova.spreadsheetId}/values:batchUpdate`,'POST',{valueInputOption:'RAW',data:[
-    {range:'PLANEJAMENTO!A4',values:[['DATA','MISSÃO','PERFIL','DE','PARA','','','','','','','','COMB. DEP (KG)','','CARGA','CARGA (KG)','','','','','OBSERVAÇÕES']]},
-    {range:'LOCALIDADES!A4',values:[['LOCAL','LATITUDE (°)','LONGITUDE (°)','ALT (FT)','FES (KG)','FONTE','','PISTA / ÁREA RESTRITA']]},
-    {range:'PARAMETROS!A1',values:[['PARÂMETROS'],['Densidade do combustível (kg/L)',0.8],[],['PERFIL / ANV','VELOCIDADE (KT)','CONSUMO (KG/H)','CONSUMO (L/H)','PESO BASE (KG)','OBSERVAÇÃO']]},
-    {range:'DESEMPENHO!A2',values:[['Temperatura usada (°C)',35]]}]});
+  const r=await fetch('modelo.json',{cache:'no-cache'});if(!r.ok)throw{message:'não consegui baixar o modelo da planilha'};
+  const m=await r.json();
+  const nova=await g(API,'POST',{properties:{title:NOME+' (preparando)',locale:'pt_BR'},sheets:m.abas.map(a=>({properties:{sheetId:a.id,title:a.t,tabColorStyle:a.cor,
+    gridProperties:{rowCount:Math.max(a.linhas+1,100),columnCount:26,...a.gp}}}))});
+  await g(`${API}/${nova.spreadsheetId}:batchUpdate`,'POST',{requests:pedidosModelo(m)});
   return nova.spreadsheetId}
 let iniciando=false;
 async function iniciar(){
   if(iniciando)return;iniciando=true;mcp=planilha;$('#reload').textContent='↻ Atualizar';
   try{SID=ls.get('hm4sid')||'';
-    if(SID)try{await g(`${API}/${SID}?fields=spreadsheetId`)}catch(e){if(e.status!==404&&e.status!==403)throw e;SID=''}
+    if(SID)try{if((await g(`https://www.googleapis.com/drive/v3/files/${SID}?fields=trashed`)).trashed)SID=''}catch(e){if(e.status!==404&&e.status!==403)throw e;SID=''}
     if(!SID){status('Preparando a sua planilha…');SID=await acharOuCriar();ls.set('hm4sid',SID)}
     await load();
     if(DB&&!DB.profs.length)status('Planilha nova. Abra o menu ☰ e toque em Importar dados.',true)}
@@ -894,7 +910,7 @@ async function importar(arq){
   let n=atual.locs.length?Math.max(...atual.locs.map(l=>l.row))+1:5,fora=0;
   for(const l of d.localidades){const nome=clean(l[0]),k=nome.toLowerCase();if(!nome||tem.has(k))continue;
     if(n>504||num(l[1])==null||num(l[2])==null||Number.isNaN(num(l[1]))||Number.isNaN(num(l[2]))){fora++;continue}tem.add(k);
-    data.push({range:`LOCALIDADES!A${n}:H${n}`,values:[[nome,l[1],l[2],l[3],l[4],'Importado','',l[5]]]});
+    data.push({range:`LOCALIDADES!A${n}:F${n}`,values:[[nome,l[1],l[2],l[3],l[4],'Importado']]},{range:`LOCALIDADES!H${n}`,values:[[l[5]]]});
     if(l[4]===''&&l[3]!=='')formulas.push({range:'LOCALIDADES!E'+n,values:[[fesFormula(n)]]});n++}
   if(data.length)await g(`${API}/${SID}/values:batchUpdate`,'POST',{valueInputOption:'RAW',data});
   if(formulas.length)await g(`${API}/${SID}/values:batchUpdate`,'POST',{valueInputOption:'USER_ENTERED',data:formulas});

@@ -134,6 +134,7 @@ tr.yl td,tr.yl td:first-child{background:#f5c518;color:#141000;border-color:#000
 #map text{font:700 12px Arial,Helvetica,sans-serif;fill:#fff;text-anchor:middle}
 .mbtn{position:absolute;right:10px;bottom:14px;display:flex;flex-direction:column;gap:8px;z-index:2}
 .mbtn button{width:44px;height:44px;border-radius:22px;border:0;background:#000c;color:#fff;font-size:20px}
+@media(max-height:480px){.mbtn{flex-direction:row;bottom:8px}#v-mapa .chips{padding:0 0 4px}}
 #login{position:fixed;inset:0;z-index:20;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center}
 #login p{color:var(--mute);max-width:300px;margin:0}
 nav .fim{margin-top:18px;border-top:1px solid var(--line);padding-top:10px}
@@ -231,7 +232,7 @@ const hhmm=h=>{if(h==null||!isFinite(h))return'—';const m=Math.floor(Math.abs(
 const serial=iso=>(Date.parse(iso+'T00:00:00Z')-Date.UTC(1899,11,30))/864e5;
 const isoOf=v=>typeof v==='number'?new Date(Date.UTC(1899,11,30)+v*864e5).toISOString().slice(0,10):String(v??'');
 const brDate=iso=>/^\d{4}-\d\d-\d\d$/.test(iso)?iso.slice(8)+'/'+iso.slice(5,7):iso;
-const clean=s=>String(s??'').trim().replace(/^=+/,'');
+const clean=s=>String(s??'').trim().replace(/\s+/g,' ').replace(/^=+/,'');
 
 let mcp=null, DB=null, editRow=null, editLoc=null, mission='';
 
@@ -326,6 +327,7 @@ function calc(r){
   o.fes=b?b.fes:null;
   if(a){o.tipo=tipoDe(a);o.max=o.tipo==='Pista'?MAX_PISTA:MAX_RESTRITA;
     if(o.pdep!=null&&o.pdep>o.max)o.flags.push(['yel','Decolagem acima de '+fmt(o.max)+' kg ('+o.tipo.toLowerCase()+')'])}
+  if(r.row&&r.comb==null&&r.de&&r.para)o.flags.push(['red','Sem combustível informado']);
   if(o.arr<0)o.flags.push(['red','ALERTA: combustível']);
   else if(o.arr!=null&&o.arr<RES_KG)o.flags.push(['red','Pouso abaixo de '+RES_KG+' kg (1 h)']);
   if(o.parr!=null&&o.fes!=null&&o.parr>o.fes)o.flags.push(['yel','Peso de pouso acima do FES']);
@@ -400,7 +402,7 @@ function previewRoute(){
 }
 function addStop(){
   if(!DB)return;const d=document.createElement('div');d.className='stop';const n=$('#stops').children.length+2;
-  d.innerHTML=`<div class="ln"><label>Parada ${n}: para</label><select required></select></div><div class="ln"><label>Abastecer (kg)</label><input class="fuel" inputmode="decimal" placeholder="vazio = sobra"></div>${EXTRA}<button type="button" class="btn sec small">Remover parada ${n}</button>`;
+  d.innerHTML=`<div class="ln"><label>Parada ${n}: para</label><select required></select></div><div class="ln"><label>Comb. na decolagem</label><input class="fuel" inputmode="decimal" placeholder="vazio = sobra"></div>${EXTRA}<button type="button" class="btn sec small">Remover parada ${n}</button>`;
   d.querySelector('select').innerHTML='<option value="">Destino</option>'+DB.locs.map(l=>l.nome).sort((a,b)=>a.localeCompare(b,'pt')).map(x=>`<option>${esc(x)}</option>`).join('');
   novoOpt(d.querySelector('select'));
   d.querySelector('button').onclick=()=>{d.remove();[...$('#stops').children].forEach((e,i)=>{e.querySelector('label').textContent=`Parada ${i+2}: para`;e.querySelector('button').textContent=`Remover parada ${i+2}`});preview()};
@@ -444,7 +446,7 @@ $('#fLeg').addEventListener('change',()=>preview());
 const vals=r=>[/^\d{4}-\d\d-\d\d$/.test(r.data)?serial(r.data):r.data,r.missao,r.perfil,r.de,r.para,r.comb??'',r.carga,r.cargakg??'',r.obs];
 $('#moveRow').addEventListener('click',e=>{
   const dir=+e.target.dataset.mv;if(!dir||!editRow)return;if(sujo)salvarTrecho();const n=editRow;
-  const others=DB.rows.filter(used).filter(r=>dir<0?r.row<n:r.row>n),o=dir<0?others.pop():others[0];
+  const others=DB.rows.filter(used).filter(r=>(!mission||r.missao===mission)&&(dir<0?r.row<n:r.row>n)),o=dir<0?others.pop():others[0];
   if(!o)return status(dir<0?'Esse já é o primeiro trecho.':'Esse já é o último trecho.',true);
   const me={...DB.rows[n-5]},ot={...o};
   editRow=null;sujo=false;gravar({k:'rows',items:[{row:n,exp:me,val:{...ot,row:n}},{row:ot.row,exp:ot,val:{...me,row:ot.row}}]});resetLeg();tab('painel');
@@ -491,6 +493,11 @@ async function executar(op){
     if(v.tipo&&(!op.cur||v.tipo!==tipoDe(op.cur)))extra.push(write(`LOCALIDADES!H${n}`,[[v.tipo]]));
     await Promise.all(extra);return;
   }
+  const vazia=chave(VAZIO());
+  if(op.items.every(it=>chave(it.exp)===vazia)&&op.items.some(it=>chave(fresh.rows[it.row-5])!==vazia&&chave(fresh.rows[it.row-5])!==chave(it.val))){
+    const k=op.items.length;let n=(fresh.rows.filter(used).pop()?.row??4)+1;
+    if(n+k-1>64)fail('A planilha não tem linhas livres. Apague trechos antigos.');
+    op.items.forEach((it,i)=>{it.row=it.val.row=it.exp.row=n+i});salvarFila()}
   const todo=op.items.filter(it=>{const cur=fresh.rows[it.row-5];if(chave(cur)===chave(it.val))return false;
     /* cada campo pode estar como antes ou já gravado pela metade */
     const c=JSON.parse(chave(cur)),a=JSON.parse(chave(it.exp)),d=JSON.parse(chave(it.val));
@@ -508,13 +515,17 @@ async function executar(op){
     liga.push(f?formula(`PLANEJAMENTO!M${r.row}`,f):write(`PLANEJAMENTO!M${r.row}:M${r.row}`,[['']]))}
   await Promise.all(liga);
 }
+let ajustes=[],versao=0;
 function agendar(op){
+  versao++;
   pendentes++;status('Salvando…');if(op.k!=='rows')reler=true;
   corrente=corrente.then(async()=>{
+    if(parado&&op.fn)ajustes.push(op);
     if(!parado)try{await executar(op);if(!op.fn){fila=fila.filter(x=>x.id!==op.id);salvarFila()}}
-    catch(e){reler=true;if(e.user){erro=e.user;if(!op.fn){fila=fila.filter(x=>x.id!==op.id);salvarFila()}}
+    catch(e){reler=true;if(op.fn&&!e.user)ajustes.push(op);if(e.user){erro=e.user;if(!op.fn){fila=fila.filter(x=>x.id!==op.id);salvarFila()}}
       else{parado=true;erro=errText(e)+(op.fn?' Confira a planilha.':' Ficou guardado no aparelho; toque em Atualizar para tentar de novo.')}}
     if(--pendentes)return;
+    if(parado){status(erro||'Ainda não enviado: guardado no aparelho. Toque em Atualizar.',true);erro='';return}
     try{if(!parado&&reler){DB=await readSheet();reler=false;encadear();guardar();renderAll()}status(erro||'Salvo na planilha ✓',!!erro)}
     catch(e){status(erro||'Salvo. Não consegui reler a planilha agora.',!!erro)}
     erro='';
@@ -534,7 +545,7 @@ function montar(){
   const f=formLeg();
   if(!f.perfil||!f.de||!f.para)return{falta:'escolha perfil, origem e destino.'};
   if(bad(f.cargakg)||(!f.auto&&bad(f.comb)))return{falta:'confira os números de combustível e carga.'};
-  if(f.comb==null)return{falta:'informe o combustível de decolagem.'};
+  if(f.comb==null&&!(editRow&&f.auto))return{falta:'informe o combustível de decolagem.'};
   let list=[f];
   if(!editRow&&$('#stops').children.length){const ch=chain();
     const i=ch.findIndex(l=>!l.r.para||l.r.comb==null||Number.isNaN(l.r.comb)||l.r.comb<0);
@@ -607,7 +618,7 @@ function parseCoord(txt){
     const m=s.replace(/[NSEW]/g,' ').match(/-?\d+(\.\d+)?/g);if(!m||![2,4,6].includes(m.length))return null;
     const h=m.length/2,a=m.slice(0,h),b=m.slice(h);
     const curto=h>1||letters.length||colado(a[0].replace('-',''),true)||colado(b[0].replace('-',''),false);
-    if(!curto){[lat,lon]=m.map(Number)}
+    if(!curto){[lat,lon]=m.map(Number);if(!letters.length&&!s.includes('-')){lat=-lat;lon=-lon}}
     else{lat=val(a.join(' '),true);lon=val(b.join(' '),false);if(lat==null||lon==null)return null;
       /* sem letra: sul e oeste; para norte ou leste, escreva N ou E */
       if(letters[0]!=='N')lat=-lat;if(letters[0]!=='E')lon=-lon}
@@ -703,31 +714,35 @@ function mundo(p){const x=(p.lon+76)*200,y=(8-p.lat)*200,c=Math.max(0,Math.min(2
 const vista={x:(-60+76)*200,y:11*200,s:.5},blocos=new Map();let mapaDe=null,rota=[],quadro=0;
 const caixa=()=>$('#map'),limite=s=>Math.max(caixa().clientWidth/MW,Math.min(1.2,s));
 function abrirMapa(){
-  const m=caixa();m.style.height=Math.max(320,innerHeight-m.getBoundingClientRect().top-scrollY)+'px';
+  const m=caixa();m.style.height=Math.max(200,innerHeight-m.getBoundingClientRect().top-scrollY)+'px';
   const all=DB?DB.rows.filter(used):[],ms=[...new Set(all.map(r=>r.missao).filter(Boolean))];
   if(mission&&!ms.includes(mission))mission='';
   $('#mChips').innerHTML=['',...ms].map(x=>`<button type="button" aria-pressed="${x===mission}" data-m="${esc(x)}">${esc(x||'Toda a operação')}</button>`).join('');
-  m.style.height=Math.max(320,innerHeight-m.getBoundingClientRect().top-scrollY)+'px';
+  m.style.height=Math.max(200,innerHeight-m.getBoundingClientRect().top-scrollY)+'px';
   rota=all.filter(r=>!mission||r.missao===mission).map(r=>{const c=calc(r);return{c,a:c.a,b:c.b}}).filter(l=>l.c.az);
   const chave=mission+'|'+rota.map(l=>l.a.lat+','+l.a.lon+','+l.b.lat+','+l.b.lon).join(';');
   if(chave!==mapaDe){mapaDe=chave;enquadrar()}else desenhar()}
+addEventListener('resize',()=>{if($('#v-mapa').classList.contains('hide'))return;const m=caixa(),h=Math.max(200,innerHeight-m.getBoundingClientRect().top-scrollY),w=m.clientWidth;
+  if(m.dataset.w!=w){m.dataset.w=w;m.style.height=h+'px';enquadrar()}});
 function enquadrar(){const m=caixa(),P=rota.flatMap(l=>[mundo(l.a),mundo(l.b)]);
   if(P.length){const X=P.map(p=>p[0]),Y=P.map(p=>p[1]),x0=Math.min(...X),x1=Math.max(...X),y0=Math.min(...Y),y1=Math.max(...Y);
     vista.x=(x0+x1)/2;vista.y=(y0+y1)/2;vista.s=limite(Math.min(1,(m.clientWidth-130)/(x1-x0||1),(m.clientHeight-130)/(y1-y0||1)))}
   desenhar()}
 function desenhar(){cancelAnimationFrame(quadro);quadro=requestAnimationFrame(pintar)}
 function pintar(){
+  vista.x=Math.max(0,Math.min(MW,vista.x));vista.y=Math.max(0,Math.min(MH,vista.y));
   const m=caixa(),W=m.clientWidth,H=m.clientHeight,s=vista.s;if(!W)return;
   const x0=vista.x-W/2/s,y0=vista.y-H/2/s,tela=p=>[(p[0]-x0)*s,(p[1]-y0)*s],usar=new Map([['base',[0,0,MW,MH]]]);
   const d=s*Math.min(devicePixelRatio||1,2),z=d>.55?0:d>.2?1:-1;
   if(z>=0){const t=1024<<z;for(let j=Math.max(0,Math.floor(y0/t));j*t<Math.min(MH,y0+H/s);j++)for(let i=Math.max(0,Math.floor(x0/t));i*t<Math.min(MW,x0+W/s);i++)
     if(HAVE[z][j*NX[z]+i]==='1')usar.set(z+'-'+i+'-'+j,[i*t,j*t,Math.min(t,MW-i*t),Math.min(t,MH-j*t)])}
   blocos.forEach((el,k)=>{if(!usar.has(k)){el.remove();blocos.delete(k)}});
-  usar.forEach((r,k)=>{let el=blocos.get(k);if(!el){el=new Image();el.alt='';el.src='mapa/'+k+'.webp';blocos.set(k,el);$('#mImg').appendChild(el)}
+  usar.forEach((r,k)=>{let el=blocos.get(k);if(!el){el=new Image();el.alt='';el.onerror=()=>{el.style.visibility='hidden'};el.src='mapa/'+k+'.webp';blocos.set(k,el);$('#mImg').appendChild(el)}
     const[a,b]=tela(r);el.style.cssText=`left:${a}px;top:${b}px;width:${r[2]*s+.6}px;height:${r[3]*s+.6}px`});
   /* linhas e pontos primeiro; cada etiqueta vai para o primeiro lugar livre, fora da rota */
   let linhas='',pontas='',rotulos='';const vistos=new Map(),segs=[],postas=[];
-  rota.forEach(l=>{const a=tela(mundo(l.a)),b=tela(mundo(l.b)),k=cor(l.c.flags),c=k===' al'?'#ff3b30':k===' yl'?'#ffcc00':'#2fd0c4',
+  const peso=l=>({' al':2,' yl':1}[cor(l.c.flags)]||0);
+  [...rota].sort((x,y)=>peso(x)-peso(y)).forEach(l=>{const a=tela(mundo(l.a)),b=tela(mundo(l.b)),k=cor(l.c.flags),c=k===' al'?'#ff3b30':k===' yl'?'#ffcc00':'#2fd0c4',
       L=`x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}" stroke-linecap="round"`;
     linhas+=`<line ${L} stroke="#0d0f10" stroke-width="7"/><line ${L} stroke="${c}" stroke-width="3.5"/>`;
     segs.push({a,b,c,t:graus(l.c.az.mg)+' · '+fmt(l.c.az.nm,0)+' NM'});vistos.set(l.a.nome,a);vistos.set(l.b.nome,b)});
@@ -737,7 +752,7 @@ function pintar(){
     livre=r=>r[0]>=4&&r[1]>=4&&r[0]+r[2]<=W-4&&r[1]+r[3]<=H-4&&!(r[0]+r[2]>W-62&&r[1]+r[3]>H-170)&&!corta(...r)&&!postas.some(o=>r[0]<o[0]+o[2]+3&&o[0]<r[0]+r[2]+3&&r[1]<o[1]+o[3]+3&&o[1]<r[1]+r[3]+3),
     etiqueta=(t,centros,borda,h)=>{const w=medir(t)+16;for(const[cx,cy]of centros(w,h)){const r=[cx-w/2,cy-h/2,w,h];if(!livre(r))continue;postas.push(r);
       rotulos+=`<rect x="${r[0]}" y="${r[1]}" width="${w}" height="${h}" rx="${h/2}" fill="#0d0f10" fill-opacity=".92" stroke="${borda}" stroke-width="1.2"/><text x="${cx}" y="${cy}" dy=".35em">${esc(t)}</text>`;return}};
-  vistos.forEach((q,nome)=>etiqueta(nome.split(/ [-–(]/)[0],(w,h)=>[10,24,40].flatMap(d=>{const x=q[0],y=q[1],v=d+h/2,u=d+w/2;
+  vistos.forEach((q,nome)=>etiqueta(nome.split(/ [-–(]/)[0],(w,h)=>[10,24].flatMap(d=>{const x=q[0],y=q[1],v=d+h/2,u=d+w/2;
       return[[x,y-v],[x,y+v],[x+u,y],[x-u,y],[x+u*.8,y-v],[x-u*.8,y-v],[x+u*.8,y+v],[x-u*.8,y+v]]}),'#ffffff66',22));
   segs.forEach(({a,b,c,t})=>{const dx=b[0]-a[0],dy=b[1]-a[1],n=Math.hypot(dx,dy);if(n<70)return;
     let px=-dy/n,py=dx/n;if(py>0||(!py&&px<0)){px=-px;py=-py}
@@ -775,14 +790,17 @@ activate('#locList',row=>{const l=DB.locs.find(x=>x.row===row);editLoc={...l};$(
 function renderAll(){encadear();renderPainel();opts('#ref',DB.locs.map(l=>l.nome).sort((a,b)=>a.localeCompare(b,'pt')),$('#ref').value||(loc('SBMN')?'SBMN':''),'Origem');fillForm();renderLocs();renderAnv();if(!$('#v-mapa').classList.contains('hide'))abrirMapa()}
 async function load(){
   if(!mcp||pendentes)return;status('Atualizando…');
-  try{const novo=await readSheet();if(pendentes)return;DB=novo;parado=false;
+  const v=versao;
+  try{const novo=await readSheet();if(pendentes)return;if(v!==versao)return load();DB=novo;parado=false;
     fila.forEach(aplicar);encadear();guardar();renderAll();
-    if(fila.length)fila.forEach(agendar);else status('Sincronizado com a planilha às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'.')}
+    const a=ajustes;ajustes=[];
+    if(fila.length||a.length){fila.forEach(agendar);a.forEach(agendar)}else status('Sincronizado com a planilha às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'.')}
   catch(e){status(errText(e),true)}
 }
 $('#reload').addEventListener('click',()=>token()?(SID?load():iniciar()):entrar());
 document.querySelector('.tiles').addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)tab(b.dataset.go)});
 document.addEventListener('visibilitychange',()=>{
+  if(saindo)return;
   if(!document.hidden){if(DB)load();return}
   if(!$('#v-lancar').classList.contains('hide')){if(editRow){if(sujo)salvarTrecho()}else if(sujo&&!$('#stops').children.length&&!pontos().length&&!montar().falta){const n=salvarTrecho();if(n)editLeg(n)}}
   if(editLoc&&locSujo)salvarLoc()});
@@ -802,7 +820,7 @@ function receber(){
   if(!location.hash)return;const p=new URLSearchParams(location.hash.slice(1));
   if(!p.get('access_token')&&!p.get('error'))return;history.replaceState(null,'',VOLTA);
   if(p.get('state')!==ls.get('hm4st'))return;ls.del('hm4st');
-  if(p.get('error')||!(p.get('scope')||'').includes('drive.file')){$('#loginErro').textContent='O Google não liberou o acesso. Tente de novo e marque a permissão.';return}
+  if(p.get('error')||!(p.get('scope')||'').includes('drive.file')){$('#loginErro').textContent='O Google não liberou o acesso. Tente de novo e marque a permissão.';setTimeout(()=>status($('#loginErro').textContent,true));return}
   ls.set('hm4tok',JSON.stringify({v:p.get('access_token'),ate:Date.now()+(+p.get('expires_in')||3600)*1000}))}
 function expirou(){ls.del('hm4tok');$('#reload').textContent='Entrar';throw{code:'needs_reauth'}}
 async function g(url,method='GET',body){
@@ -843,14 +861,20 @@ async function iniciar(){
 async function importar(arq){
   const d=JSON.parse(await arq.text());if(!Array.isArray(d.parametros)||!Array.isArray(d.desempenho)||!Array.isArray(d.localidades))throw{message:'arquivo não reconhecido'};
   status('Importando…');const atual=await readSheet(),tem=new Set(atual.locs.map(l=>l.nome.toLowerCase()));
-  let n=atual.locs.length?Math.max(...atual.locs.map(l=>l.row))+1:5;const data=[{range:'PARAMETROS!A1',values:d.parametros},{range:'DESEMPENHO!A1',values:d.desempenho}],formulas=[];
-  for(const l of d.localidades){if(tem.has(String(l[0]).toLowerCase())||n>80)continue;
-    data.push({range:`LOCALIDADES!A${n}:H${n}`,values:[[l[0],l[1],l[2],l[3],l[4],'Importado','',l[5]]]});
+  const tabela=(await g(`${API}/${SID}/values/DESEMPENHO!A6`)).values,data=[],formulas=[];
+  if(!atual.profs.length)data.push({range:'PARAMETROS!A1',values:d.parametros});
+  if(!tabela){data.push({range:'DESEMPENHO!A1',values:d.desempenho});if(atual.temp!=null)data.push({range:'DESEMPENHO!B2',values:[[atual.temp]]})}
+  let n=atual.locs.length?Math.max(...atual.locs.map(l=>l.row))+1:5,fora=0;
+  for(const l of d.localidades){const nome=clean(l[0]),k=nome.toLowerCase();if(!nome||tem.has(k))continue;
+    if(n>80||num(l[1])==null||num(l[2])==null||Number.isNaN(num(l[1]))||Number.isNaN(num(l[2]))){fora++;continue}tem.add(k);
+    data.push({range:`LOCALIDADES!A${n}:H${n}`,values:[[nome,l[1],l[2],l[3],l[4],'Importado','',l[5]]]});
     if(l[4]===''&&l[3]!=='')formulas.push({range:'LOCALIDADES!E'+n,values:[[fesFormula(n)]]});n++}
-  await g(`${API}/${SID}/values:batchUpdate`,'POST',{valueInputOption:'RAW',data});
+  if(data.length)await g(`${API}/${SID}/values:batchUpdate`,'POST',{valueInputOption:'RAW',data});
   if(formulas.length)await g(`${API}/${SID}/values:batchUpdate`,'POST',{valueInputOption:'USER_ENTERED',data:formulas});
-  await load()}
+  await load();if(fora)status(fora+' localidade(s) do arquivo ficaram de fora: coordenada inválida ou lista cheia.',true)}
+let saindo=false;
 function sair(){if(fila.length&&!confirm('Há lançamentos não enviados. Sair mesmo assim?'))return;
+  saindo=true;
   ['hm4tok','hm4sid','hm4db','hm4q'].forEach(ls.del);location.assign(VOLTA)}
 $('#nav').insertAdjacentHTML('beforeend','<button type="button" class="fim" id="importar"><i aria-hidden="true">⤓</i>Importar dados</button><button type="button" id="abrirPlan"><i aria-hidden="true">▤</i>Minha planilha</button><button type="button" id="sair"><i aria-hidden="true">⏻</i>Sair</button>');
 $('#importar').addEventListener('click',()=>{menu(false);if(!SID||!token())return entrar();$('#arquivo').click()});

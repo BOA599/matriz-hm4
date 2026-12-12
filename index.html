@@ -900,6 +900,22 @@ async function iniciar(){
     if(DB&&!DB.profs.length)status('Planilha nova. Abra o menu ☰ e toque em Importar dados.',true)}
   catch(e){status(errText(e),true)}
   iniciando=false}
+/* aeródromos SB do Brasil, baixados da base pública OurAirports */
+const BASE_SB='https://davidmegginson.github.io/ourairports-data/airports.csv';
+function linhaCsv(t){return[...t.matchAll(/("(?:[^"]|"")*"|[^,]*)(,|$)/g)].map(m=>m[1].replace(/^"|"$/g,'').replace(/""/g,'"'))}
+async function aerodromos(){
+  const r=await fetch(BASE_SB);if(!r.ok)throw{message:'base de aeródromos fora do ar'};
+  const linhas=(await r.text()).split(/\r?\n/),cab=linhaCsv(linhas[0]),col=n=>cab.indexOf(n),[I,T,LA,LO,EL,PA]=['ident','type','latitude_deg','longitude_deg','elevation_ft','iso_country'].map(col);
+  const atual=await readSheet(),tem=new Set(atual.locs.map(l=>l.nome.split(' ')[0].toUpperCase())),data=[],formulas=[];
+  let n=atual.locs.length?Math.max(...atual.locs.map(l=>l.row))+1:5,novos=0;
+  for(const t of linhas){if(!t.includes(',"SB')&&!t.includes(',SB'))continue;const c=linhaCsv(t),id=c[I];
+    if(!/^SB[A-Z]{2}$/.test(id)||c[PA]!=='BR'||!/airport$/.test(c[T])||tem.has(id)||n>504)continue;
+    const lat=Number(c[LA]),lon=Number(c[LO]),alt=c[EL]===''?'':Number(c[EL]);if(!c[LA]||!c[LO]||Number.isNaN(lat)||Number.isNaN(lon))continue;
+    tem.add(id);data.push({range:`LOCALIDADES!A${n}:D${n}`,values:[[id,lat,lon,alt]]},{range:`LOCALIDADES!F${n}`,values:[['OurAirports']]},{range:`LOCALIDADES!H${n}`,values:[['Pista']]});
+    if(alt!=='')formulas.push({range:'LOCALIDADES!E'+n,values:[[fesFormula(n)]]});n++;novos++}
+  if(data.length)await g(`${API}/${SID}/values:batchUpdate`,'POST',{valueInputOption:'RAW',data});
+  if(formulas.length)await g(`${API}/${SID}/values:batchUpdate`,'POST',{valueInputOption:'USER_ENTERED',data:formulas});
+  return novos}
 /* arquivo de dados (perfis, tabela de desempenho e localidades), enviado em particular */
 async function importar(arq){
   const d=JSON.parse(await arq.text());if(!Array.isArray(d.parametros)||!Array.isArray(d.desempenho)||!Array.isArray(d.localidades))throw{message:'arquivo não reconhecido'};
@@ -914,7 +930,10 @@ async function importar(arq){
     if(l[4]===''&&l[3]!=='')formulas.push({range:'LOCALIDADES!E'+n,values:[[fesFormula(n)]]});n++}
   if(data.length)await g(`${API}/${SID}/values:batchUpdate`,'POST',{valueInputOption:'RAW',data});
   if(formulas.length)await g(`${API}/${SID}/values:batchUpdate`,'POST',{valueInputOption:'USER_ENTERED',data:formulas});
-  await load();if(fora)status(fora+' localidade(s) do arquivo ficaram de fora: coordenada inválida ou lista cheia.',true)}
+  status('Cadastrando os aeródromos SB…');let aviso='';
+  try{await aerodromos()}catch(e){aviso='Não consegui baixar os aeródromos SB. Importe o arquivo de novo mais tarde.'}
+  await load();if(fora)aviso=fora+' localidade(s) do arquivo ficaram de fora: coordenada inválida ou lista cheia.';
+  if(aviso)status(aviso,true)}
 let saindo=false;
 function sair(){if(fila.length&&!confirm('Há lançamentos não enviados. Sair mesmo assim?'))return;
   saindo=true;

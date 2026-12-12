@@ -824,7 +824,7 @@ async function load(){
     if(fila.length||a.length){fila.forEach(agendar);a.forEach(agendar)}else status('Sincronizado com a planilha às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'.')}
   catch(e){status(errText(e),true)}
 }
-$('#reload').addEventListener('click',()=>token()?(SID?load():iniciar()):entrar());
+$('#reload').addEventListener('click',()=>token()?(SID&&!(DB&&ls.get('hm4chave')&&!DB.locs.some(l=>l.fonte==='OurAirports'))?load():iniciar()):entrar());
 document.querySelector('.tiles').addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)tab(b.dataset.go)});
 document.addEventListener('visibilitychange',()=>{
   if(saindo)return;
@@ -845,6 +845,7 @@ function entrar(){
   location.assign('https://accounts.google.com/o/oauth2/v2/auth?'+new URLSearchParams({client_id:CID,redirect_uri:VOLTA,response_type:'token',scope:ESCOPO,state:estado}))}
 function receber(){
   if(!location.hash)return;const p=new URLSearchParams(location.hash.slice(1));
+  if(p.get('k')){ls.set('hm4chave',p.get('k'));history.replaceState(null,'',VOLTA);return}
   if(!p.get('access_token')&&!p.get('error'))return;history.replaceState(null,'',VOLTA);
   if(p.get('state')!==ls.get('hm4st'))return;ls.del('hm4st');
   if(p.get('error')||!(p.get('scope')||'').includes('drive.file')){$('#loginErro').textContent='O Google não liberou o acesso. Tente de novo e marque a permissão.';setTimeout(()=>status($('#loginErro').textContent,true));return}
@@ -896,10 +897,22 @@ async function iniciar(){
   try{SID=ls.get('hm4sid')||'';
     if(SID)try{if((await g(`https://www.googleapis.com/drive/v3/files/${SID}?fields=trashed`)).trashed)SID=''}catch(e){if(e.status!==404&&e.status!==403)throw e;SID=''}
     if(!SID){status('Preparando a sua planilha…');SID=await acharOuCriar();ls.set('hm4sid',SID)}
-    await load();
-    if(DB&&!DB.profs.length)status('Planilha nova. Abra o menu ☰ e toque em Importar dados.',true)}
+    await load();await dadosDoLink();
+    if(DB&&!DB.profs.length)status('Planilha nova. Abra o app pelo link completo que você recebeu.',true)}
   catch(e){status(errText(e),true)}
   iniciando=false}
+/* dados do grupo: cifrados no site, abertos com a chave que vem no link */
+const bytes=b=>Uint8Array.from(atob(b.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+async function dadosDoLink(){
+  const chave=ls.get('hm4chave');
+  /* só quando falta algo: planilha sem perfis ou que ainda não recebeu os aeródromos */
+  if(!chave||!DB||(DB.profs.length&&DB.locs.some(l=>l.fonte==='OurAirports')))return;
+  const r=await fetch('dados.bin',{cache:'no-cache'});if(!r.ok)throw{message:'não consegui baixar os dados. Toque em Atualizar.'};
+  const b=new Uint8Array(await r.arrayBuffer());let txt;
+  try{const k=await crypto.subtle.importKey('raw',bytes(chave),'AES-GCM',false,['decrypt']);
+    txt=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},k,b.slice(12)))}
+  catch(e){throw{message:'o link veio incompleto. Toque de novo no link que você recebeu.'}}
+  await importar({text:async()=>txt})}
 /* aeródromos SB do Brasil, baixados da base pública OurAirports */
 const BASE_SB='https://davidmegginson.github.io/ourairports-data/airports.csv';
 function linhaCsv(t){return[...t.matchAll(/("(?:[^"]|"")*"|[^,]*)(,|$)/g)].map(m=>m[1].replace(/^"|"$/g,'').replace(/""/g,'"'))}

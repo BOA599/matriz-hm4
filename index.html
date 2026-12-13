@@ -220,6 +220,7 @@ nav .fim{margin-top:18px;border-top:1px solid var(--line);padding-top:10px}
 <nav id="nav" aria-label="Menu"></nav>
 
 <script src="config.js"></script>
+<script src="extras.js"></script>
 <script>
 (function(){
 let SID='';const SRV='Google Sheets';
@@ -340,6 +341,10 @@ function calc(r){
 const cor=f=>f.some(x=>x[0]==='red')?' al':f.some(x=>x[0]==='yel')?' yl':'';
 const tags=f=>f.map(x=>`<span class="tag ${x[0]}">${esc(x[1])}</span>`).join('');
 
+const solLua=(r,c)=>c.b?HM4X.astro(r.data,c.b.lat,c.b.lon):null,posto=n=>HM4X.posto(n);
+const fones=p=>[...(p.telefoneFixo||[]),...(p.celular||[])].map(f=>`<a href="tel:+55${f.replace(/\D/g,'')}">${esc(f)}</a>`).join(' · ');
+function extrasTrecho(f,c){const a=solLua(f,c),p=posto(f.para),ln=(t,v)=>`<div class="ln"><span>${t}</span><b>${v}</b></div>`;
+  return(a?ln('Pôr do sol (destino)',a.por)+ln('Nascer do sol',a.nascer)+ln('Lua na noite',a.lua):'')+(p?ln('⛽ '+esc(p.icao)+' · '+esc(p.horario||''),fones(p)):'')}
 function renderPainel(){
   {const h=new Date().getHours();$('#ola').textContent=h<12?'Bom dia':h<18?'Boa tarde':'Boa noite'}
   const all=DB.rows.filter(used),ms=[...new Set(all.map(r=>r.missao).filter(Boolean))];
@@ -350,11 +355,11 @@ function renderPainel(){
   const alerts=legs.filter(l=>cor(l.c.flags)).length;
   const k=(t,v,s)=>`<div class="kpi"><span>${t}</span>${[].concat(v).map(x=>`<strong>${x}</strong>`).join(' ')}${s?`<small>${s}</small>`:''}</div>`;
   $('#kpis').innerHTML=k('Horas de voo',hhmm(sum(l=>l.c.hv))+' h')+k('Distância',fmt(sum(l=>l.c.dist))+' NM')+k('Consumo',[fmt(sum(l=>l.c.cons))+' kg',fmt(sum(l=>l.c.consL))+' L'])+k('Alertas',`<span class="${alerts?'red':'ok'}">${alerts}</span>`,'em '+legs.length+' trechos');
-  const head=['Trecho','Azim. mag','NM','Comb.','Consumo','Pouso','HV','Autonomia','Peso dep','FES','Carga kg','O que leva','Perfil','Data','Missão','Alertas','Observações'];
+  const head=['Trecho','Azim. mag','NM','Comb.','Consumo','Pouso','HV','Autonomia','Peso dep','FES','Pôr do sol (dest.)','Lua','Abastec.','Carga kg','O que leva','Perfil','Data','Missão','Alertas','Observações'];
   $('#legs').innerHTML=legs.length?`<div class="tw"><table><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${legs.map((l,i)=>{const{r,c}=l;const red=c.flags.some(f=>f[0]==='red');
     const d=v=>`<td>${v}</td>`,t=v=>`<td class="txt">${esc(v)}</td>`;
     return`<tr tabindex="0" data-row="${r.row}" class="${cor(c.flags).trim()}"><td><b>${i+1}.</b> ${esc(r.de||'?')} → ${esc(r.para||'?')}</td>`
-      +d(c.az?graus(c.az.mg):'—')+d(c.az?fmt(c.az.nm,1):'—')+d(fmt(r.comb))+d(fmt(c.cons))+d(fmt(c.arr))+d(hhmm(c.hv))+d(c.auto==null?'—':hhmm(c.auto/60))+d(fmt(c.pdep))+d(fmt(c.fes))+d(fmt(r.cargakg))+t(r.carga)+t(r.perfil)+t(brDate(r.data))+t(r.missao)+t(c.flags.map(f=>f[1]).join('; '))+t(r.obs)+'</tr>'}).join('')}</tbody></table></div>`:'<div class="card">Nenhum trecho lançado. Abra o menu e toque em Lançar voo.</div>';
+      +d(c.az?graus(c.az.mg):'—')+d(c.az?fmt(c.az.nm,1):'—')+d(fmt(r.comb))+d(fmt(c.cons))+d(fmt(c.arr))+d(hhmm(c.hv))+d(c.auto==null?'—':hhmm(c.auto/60))+d(fmt(c.pdep))+d(fmt(c.fes))+d(solLua(r,c)?.por??'—')+d(solLua(r,c)?.lua??'—')+d(posto(r.para)?'⛽ '+esc(posto(r.para).horario||'BR'):'—')+d(fmt(r.cargakg))+t(r.carga)+t(r.perfil)+t(brDate(r.data))+t(r.missao)+t(c.flags.map(f=>f[1]).join('; '))+t(r.obs)+'</tr>'}).join('')}</tbody></table></div>`:'<div class="card">Nenhum trecho lançado. Abra o menu e toque em Lançar voo.</div>';
 }
 
 function opts(sel,list,val,ph){const e=$(sel);const v=val??e.value;const l=v&&v!==NOVO&&!list.includes(v)?[v,...list]:list;
@@ -383,7 +388,7 @@ function preview(){
   const html=c.dist==null?'<div class="ln meta">Escolha origem e destino para calcular.</div>':
   ln('Azimute e distância',graus(c.az.mg)+' · '+fmt(c.az.nm,1)+' NM')+ln('Tempo de voo',hhmm(c.hv))
   +(c.arr<RES_KG?`<div class="ln al"><span>Comb. no pouso</span><b>${pouso}</b></div>`:ln('Comb. no pouso',pouso))
-  +ln('Decolagem / máx.',fmt(c.pdep)+' / '+fmt(c.max)+' kg')+ln('Pouso / FES',fmt(c.parr)+' / '+fmt(c.fes)+' kg')
+  +extrasTrecho(f,c)+ln('Decolagem / máx.',fmt(c.pdep)+' / '+fmt(c.max)+' kg')+ln('Pouso / FES',fmt(c.parr)+' / '+fmt(c.fes)+' kg')
   +(c.flags.length?`<div style="padding:4px 0">${tags(c.flags)}</div>`:'')
   +`<details${aberto?' open':''}><summary>Ver detalhes</summary>`+ln('Azimute verdadeiro',graus(c.az.tv))+ln('Consumo',fmt(c.cons)+' kg · '+fmt(c.consL)+' L')+ln('Comb. decolagem',fmt(f.comb)+' kg'+(f.auto&&f.comb!=null?' (sobra)':''))+ln('Tipo da saída',esc(c.tipo||'—'))+'</details>';
   /* só redesenha se mudou: o toque em "Ver detalhes" não se perde */
@@ -658,7 +663,7 @@ $('#cv').addEventListener('input',()=>{const t=$('#cv').value,c=parseCoord(t);$(
 function resetLoc(){editLoc=null;locSujo=false;tipoEscolhido=false;$('#rotaer').innerHTML='';$('#fLoc').reset();$('#tipo').value='Área restrita';$('#coordPrev').innerHTML='';$('#locTitle').textContent='Nova localidade';$('#nome').readOnly=false}
 $('#clearLoc').addEventListener('click',resetLoc);
 function renderLocs(){const q=$('#busca').value.toLowerCase();
-  $('#locList').innerHTML=DB.locs.filter(l=>l.nome.toLowerCase().includes(q)).map(l=>`<div class="card leg" tabindex="0" role="button" data-row="${l.row}"><div class="row"><span class="route">${esc(l.nome)}</span><span class="meta">${fmt(l.alt)} ft · FES ${fmt(l.fes)} · ${tipoDe(l).toLowerCase()}</span></div><div class="meta mono">${l.lat!=null&&l.lon!=null?dms(l.lat,true)+' · '+dms(l.lon,false):'sem coordenada'}</div></div>`).join('')||'<div class="meta">Nada encontrado.</div>'}
+  $('#locList').innerHTML=DB.locs.filter(l=>l.nome.toLowerCase().includes(q)).map(l=>`<div class="card leg" tabindex="0" role="button" data-row="${l.row}"><div class="row"><span class="route">${esc(l.nome)}</span><span class="meta">${fmt(l.alt)} ft · FES ${fmt(l.fes)} · ${tipoDe(l).toLowerCase()}${posto(l.nome)?' · ⛽ '+esc(posto(l.nome).horario||'BR'):''}</span></div><div class="meta mono">${l.lat!=null&&l.lon!=null?dms(l.lat,true)+' · '+dms(l.lon,false):'sem coordenada'}</div></div>`).join('')||'<div class="meta">Nada encontrado.</div>'}
 $('#busca').addEventListener('input',()=>DB&&renderLocs());
 let locSujo=false,tipoEscolhido=false;
 $('#tipo').value='Área restrita';
@@ -966,6 +971,7 @@ $('#sair').addEventListener('click',sair);
 $('#entrar').addEventListener('click',entrar);
 receber();
 restaurarRascunho();
+HM4X.abrir().then(ok=>{if(ok&&DB)renderAll()});
 /* uso sem internet: guarda o app, a base de aeródromos e o mapa no aparelho */
 if('serviceWorker' in navigator){
   $('#nav').insertAdjacentHTML('beforeend','<p class="meta" id="offline">Preparando uso sem internet…</p>');

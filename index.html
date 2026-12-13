@@ -680,7 +680,7 @@ function sairLoc(){if(locSujo&&!salvarLoc()&&!editLoc)return;if(editLoc||$('#nom
 $('#fLoc').addEventListener('submit',ev=>{ev.preventDefault();if(locSujo&&!salvarLoc())return;resetLoc()});
 $('#fLoc').addEventListener('input',e=>{if(e.target.id!=='refTxt')locSujo=true});
 $('#fLoc').addEventListener('change',e=>{if(e.target.id==='ref'||e.target.id==='refTxt')return;locSujo=true;if(editLoc)salvarLoc()});
-async function altitude(c){try{const r=await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${c.lat.toFixed(5)}&longitude=${c.lon.toFixed(5)}`),j=await r.json();
+async function altitude(c){const ad=c.nome&&(await baseAd()).get(c.nome.trim().toUpperCase());if(ad&&Math.abs(ad[2]-c.lat)<.03&&Math.abs(ad[3]-c.lon)<.03)return ad[4];try{const r=await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${c.lat.toFixed(5)}&longitude=${c.lon.toFixed(5)}`),j=await r.json();
   const m=j.elevation&&j.elevation[0];return isFinite(m)?Math.round(m*3.28084):''}catch(_){return''}}
 const fesFormula=n=>'=IF(OR($A#="";$D#="");"";IF(OR($D#>7000;DESEMPENHO!$B$2>50);"";LET(zp;MAX($D#;0);tmp;MAX(DESEMPENHO!$B$2;10);li;MIN(MATCH(zp;DESEMPENHO!$A$6:$A$20;1);14);kl;MAX(1;MIN(4;ROUNDUP((tmp-10)/10;0)));q;OFFSET(DESEMPENHO!$B$6;li-1;kl-1;2;2);ka;(zp-INDEX(DESEMPENHO!$A$6:$A$20;li))/500;kb;(tmp-INDEX(DESEMPENHO!$B$5:$F$5;kl))/10;IF(COUNT(q)<4;"";FLOOR((1-ka)*((1-kb)*INDEX(q;1;1)+kb*INDEX(q;1;2))+ka*((1-kb)*INDEX(q;2;1)+kb*INDEX(q;2;2));10)))))'.replace(/#/g,n);
 function renderAnv(){
@@ -824,7 +824,7 @@ async function load(){
     if(fila.length||a.length){fila.forEach(agendar);a.forEach(agendar)}else status('Sincronizado com a planilha às '+new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})+'.')}
   catch(e){status(errText(e),true)}
 }
-$('#reload').addEventListener('click',()=>token()?(SID&&!(DB&&ls.get('hm4chave')&&!DB.locs.some(l=>l.fonte==='OurAirports'))?load():iniciar()):entrar());
+$('#reload').addEventListener('click',()=>token()?(SID&&!(DB&&ls.get('hm4chave')&&!DB.locs.some(l=>l.fonte==='AISWEB'))?load():iniciar()):entrar());
 document.querySelector('.tiles').addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)tab(b.dataset.go)});
 document.addEventListener('visibilitychange',()=>{
   if(saindo)return;
@@ -906,29 +906,36 @@ const bytes=b=>Uint8Array.from(atob(b.replace(/-/g,'+').replace(/_/g,'/')),c=>c.
 async function dadosDoLink(){
   const chave=ls.get('hm4chave');
   /* só quando falta algo: planilha sem perfis ou que ainda não recebeu os aeródromos */
-  if(!chave||!DB||(DB.profs.length&&DB.locs.some(l=>l.fonte==='OurAirports')))return;
+  if(!chave||!DB||(DB.profs.length&&DB.locs.some(l=>l.fonte==='AISWEB')))return;
   const r=await fetch('dados.bin',{cache:'no-cache'});if(!r.ok)throw{message:'não consegui baixar os dados. Toque em Atualizar.'};
   const b=new Uint8Array(await r.arrayBuffer());let txt;
   try{const k=await crypto.subtle.importKey('raw',bytes(chave),'AES-GCM',false,['decrypt']);
     txt=new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},k,b.slice(12)))}
   catch(e){throw{message:'o link veio incompleto. Toque de novo no link que você recebeu.'}}
   await importar({text:async()=>txt})}
-/* aeródromos SB do Brasil, baixados da base pública OurAirports */
-const BASE_SB='https://davidmegginson.github.io/ourairports-data/airports.csv';
-function linhaCsv(t){return[...t.matchAll(/("(?:[^"]|"")*"|[^,]*)(,|$)/g)].map(m=>m[1].replace(/^"|"$/g,'').replace(/""/g,'"'))}
+/* aeródromos do Brasil (AISWEB/DECEA), arquivo do próprio app: funciona sem internet */
+let BASE_AD=null;
+const baseAd=()=>BASE_AD??=fetch('aerodromos.json').then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>new Map(j.a.map(a=>[a[0],a]))).catch(()=>{BASE_AD=null;return new Map()});
+/* cadastra os SB na planilha; atualiza os que vieram da base antiga */
 async function aerodromos(){
-  const r=await fetch(BASE_SB);if(!r.ok)throw{message:'base de aeródromos fora do ar'};
-  const linhas=(await r.text()).split(/\r?\n/),cab=linhaCsv(linhas[0]),col=n=>cab.indexOf(n),[I,T,LA,LO,EL,PA]=['ident','type','latitude_deg','longitude_deg','elevation_ft','iso_country'].map(col);
-  const atual=await readSheet(),tem=new Set(atual.locs.map(l=>l.nome.split(' ')[0].toUpperCase())),data=[],formulas=[];
+  const base=await baseAd();if(!base.size)throw{message:'base de aeródromos fora do ar'};
+  const atual=await readSheet(),tem=new Map(atual.locs.map(l=>[l.nome.split(' ')[0].toUpperCase(),l])),data=[],formulas=[];
   let n=atual.locs.length?Math.max(...atual.locs.map(l=>l.row))+1:5,novos=0;
-  for(const t of linhas){if(!t.includes(',"SB')&&!t.includes(',SB'))continue;const c=linhaCsv(t),id=c[I];
-    if(!/^SB[A-Z]{2}$/.test(id)||c[PA]!=='BR'||!/airport$/.test(c[T])||tem.has(id)||n>504)continue;
-    const lat=Number(c[LA]),lon=Number(c[LO]),alt=c[EL]===''?'':Number(c[EL]);if(!c[LA]||!c[LO]||Number.isNaN(lat)||Number.isNaN(lon))continue;
-    tem.add(id);data.push({range:`LOCALIDADES!A${n}:D${n}`,values:[[id,lat,lon,alt]]},{range:`LOCALIDADES!F${n}`,values:[['OurAirports']]},{range:`LOCALIDADES!H${n}`,values:[['Pista']]});
-    if(alt!=='')formulas.push({range:'LOCALIDADES!E'+n,values:[[fesFormula(n)]]});n++;novos++}
+  for(const [id,,lat,lon,alt] of base.values()){if(!/^SB[A-Z]{2}$/.test(id))continue;
+    const ja=tem.get(id);if(ja&&ja.fonte!=='OurAirports')continue;
+    const k=ja?ja.row:n;if(k>504)continue;
+    data.push({range:`LOCALIDADES!A${k}:D${k}`,values:[[ja?ja.nome:id,lat,lon,alt]]},{range:`LOCALIDADES!F${k}`,values:[['AISWEB']]});
+    if(!ja){data.push({range:`LOCALIDADES!H${k}`,values:[['Pista']]});formulas.push({range:'LOCALIDADES!E'+k,values:[[fesFormula(k)]]});n++;novos++}}
   if(data.length)await g(`${API}/${SID}/values:batchUpdate`,'POST',{valueInputOption:'RAW',data});
   if(formulas.length)await g(`${API}/${SID}/values:batchUpdate`,'POST',{valueInputOption:'USER_ENTERED',data:formulas});
   return novos}
+/* digitou um código ICAO: completa coordenada e altitude */
+document.addEventListener('input',async e=>{const t=e.target,novo=t.classList?.contains('npn');if(t.id!=='nome'&&!novo)return;
+  if(t.readOnly)return;const cod=t.value.trim().toUpperCase(),a=/^[A-Z][A-Z0-9]{3}$/.test(cod)?(await baseAd()).get(cod):null;
+  if(t.value.trim().toUpperCase()!==cod)return;
+  const c=novo?t.parentElement.closest('.stop,#paraExtra')?.querySelector('.npc'):$('#coord');if(!c)return;
+  const poe=(el,v)=>{if(!el||(el.value&&el.dataset.auto!==el.value))return;if(el.value===v)return;el.value=el.dataset.auto=v;el.dispatchEvent(new Event('input',{bubbles:true}))};
+  poe(c,a?a[2]+', '+a[3]:'');if(!novo)poe($('#alt'),a?String(a[4]):'')});
 /* arquivo de dados (perfis, tabela de desempenho e localidades), enviado em particular */
 async function importar(arq){
   const d=JSON.parse(await arq.text());if(!Array.isArray(d.parametros)||!Array.isArray(d.desempenho)||!Array.isArray(d.localidades))throw{message:'arquivo não reconhecido'};
@@ -959,6 +966,12 @@ $('#sair').addEventListener('click',sair);
 $('#entrar').addEventListener('click',entrar);
 receber();
 restaurarRascunho();
+/* uso sem internet: guarda o app, a base de aeródromos e o mapa no aparelho */
+if('serviceWorker' in navigator){
+  $('#nav').insertAdjacentHTML('beforeend','<p class="meta" id="offline">Preparando uso sem internet…</p>');
+  navigator.serviceWorker.addEventListener('message',e=>{$('#offline').textContent=e.data==='pronto'?'✓ Pronto para usar sem internet':'Uso sem internet incompleto. Abra de novo com sinal.'});
+  navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(r=>r.active.postMessage('mapa')).catch(()=>{});
+  navigator.storage?.persist?.().catch(()=>{})}
 if(token())iniciar();
 else if(DB){$('#reload').textContent='Entrar';status('Mostrando os dados guardados. Toque em Entrar para sincronizar.')}
 else{$('#login').classList.remove('hide');status('')}

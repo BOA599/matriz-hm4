@@ -331,9 +331,9 @@ function fesDe(alt){
   return Math.floor(((1-ka)*((1-kb)*q[0]+kb*q[1])+ka*((1-kb)*q[2]+kb*q[3]))/10+1e-9)*10}
 function daBase(n){const p=n&&BASE.get(chaveNome(n));return p?{...p,fes:fesDe(p.alt),base:true,tipo:''}:null}
 function buscaBase(q,max){
-  const k=semAcento(q);if(k.length<2)return[];const ja=new Set(DB.locs.map(l=>chaveNome(l.nome.split(' (')[0]))),a=[],b=[];
-  for(const[key,p]of BASE){if(ja.has(key))continue;const n=semAcento(p.nome);
-    if(n.startsWith(k))a.push(p);else if(n.includes(k)||(k.length>2&&semAcento(p.cidade).includes(k)))b.push(p)}
+  const solto=t=>semAcento(chaveNome(t)),k=solto(q);if(k.length<2)return[];const ja=new Set(DB.locs.map(l=>chaveNome(l.nome.split(' (')[0]))),a=[],b=[];
+  for(const[key,p]of BASE){if(ja.has(key))continue;const n=solto(p.nome);
+    if(n.startsWith(k))a.push(p);else if(n.includes(k)||(k.length>2&&solto(p.cidade).includes(k)))b.push(p)}
   const o=(x,y)=>ordem(x.nome,y.nome);return a.sort(o).concat(b.sort(o)).slice(0,max).sort(o)}
 /* pontos novos digitados no próprio lançamento */
 const NOVO='__novo';
@@ -454,7 +454,7 @@ function combo(sel){
     if(nomeNovo){const n=sel.closest('.stop,.card')&&(sel.id==='para'?$('#paraExtra'):sel.closest('.stop'))?.querySelector('.npn');if(n&&!n.value)n.value=nomeNovo.toUpperCase()}
     sel.dispatchEvent(new Event('change',{bubbles:true}));sync()};
   const lista=q=>{const k=semAcento(q),todos=[...sel.options].filter(o=>o.value&&o.value!==NOVO).map(o=>o.value);
-    const hit=k?[...todos.filter(n=>semAcento(n).startsWith(k)),...todos.filter(n=>!semAcento(n).startsWith(k)&&semAcento(n).includes(k))]:todos;
+    const solto=t=>semAcento(chaveNome(t));const hit=k?todos.filter(n=>solto(n).includes(solto(q))):todos;
     const extra=DB&&k?buscaBase(q,30).filter(p=>!todos.includes(p.nome)):[];
     const itens=[...hit.map(n=>[n,'']),...extra.map(p=>[p.nome,p.cidade])].sort((x,y)=>ordem(x[0],y[0]));
     box.innerHTML=itens.map(([n,c])=>`<button type="button" role="option" data-v="${esc(n)}">${esc(n)}${c?` <span class="meta">${esc(c)}</span>`:''}</button>`).join('')+(itens.length?'':'<div class="meta">Nada com essas letras.</div>')

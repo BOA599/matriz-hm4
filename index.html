@@ -522,7 +522,9 @@ function aplicar(op){
   if(op.k==='rows')op.items.forEach(it=>DB.rows[it.row-5]={...it.val,row:it.row});
   if(op.k==='loc'){let l=DB.locs.find(x=>same(x.nome,op.val.nome));
     if(!l){const taken=DB.locs.map(x=>x.row);l={row:taken.length?Math.max(...taken)+1:5,nome:op.val.nome,fonte:op.fonte,alt:null,fes:null};DB.locs.push(l)}
-    Object.assign(l,{lat:op.val.lat,lon:op.val.lon});['alt','fes','tipo'].forEach(k=>{if(op.val[k]!=null)l[k]=op.val[k]})}
+    Object.assign(l,{lat:op.val.lat,lon:op.val.lon});['alt','fes','tipo'].forEach(k=>{if(op.val[k]!=null)l[k]=op.val[k]});
+    /* sem sinal a fórmula da planilha ainda não rodou: calcula o FES no aparelho */
+    if(l.fes==null)l.fes=fesDe(l.alt)}
 }
 async function executar(op){
   if(op.fn)return op.fn(await readSheet());
